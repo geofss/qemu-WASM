@@ -44,7 +44,13 @@ jobs:
       - name: Verify Docker is available
         run: docker info
       - name: Build Emscripten toolchain image
-        run: docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
+        run: |
+          sed -i \
+            -e 's#https://zlib.net/zlib-#https://github.com/madler/zlib/archive/refs/tags/v#' \
+            -e 's#ZLIB_VERSION.tar.xz#ZLIB_VERSION.tar.gz#' \
+            -e 's#tar xJC /zlib#tar xzC /zlib#' \
+            qemu-src/Dockerfile
+          docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
       - name: Start QEMU build container
         run: docker run --rm -d --name build-qemu-wasm -v "$GITHUB_WORKSPACE/qemu-src:/qemu:ro" buildqemu
       - name: Configure and compile QEMU-WASM x86_64
