@@ -82,7 +82,8 @@ jobs:
           mkdir -p dist/qemu/licenses
           cp index.html styles.css vm-manager.css app.js storage.js renderer.js \
             coi-serviceworker.js disk-worker.js qemu-runtime.js qemu-runtime-worker.js favicon.svg dist/
-          for asset in qemu-system-x86_64.js qemu-system-x86_64.wasm qemu-system-x86_64.worker.js; do
+          docker cp build-qemu-wasm:/build/qemu-system-x86_64 dist/qemu/qemu-system-x86_64.js
+          for asset in qemu-system-x86_64.wasm qemu-system-x86_64.worker.js; do
             docker cp "build-qemu-wasm:/build/$asset" "dist/qemu/$asset"
           done
           for firmware in bios-256k.bin vgabios-stdvga.bin kvmvapic.bin linuxboot_dma.bin efi-virtio.rom; do
