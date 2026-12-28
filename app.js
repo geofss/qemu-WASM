@@ -1,6 +1,7 @@
 import {
-  MAX_VMS, StorageError, clearStorage, createVM, deleteVM, downloadImage, estimateStorage,
-  exportFile, formatBytes, listFiles, listVMs, persistenceStatus, removeFile, saveLocalFile
+  DEFAULT_DISK_SIZE, DISK_SIZES, MAX_VMS, RAM_SIZES, StorageError, clearStorage, createVM,
+  deleteVM, downloadImage, estimateStorage, exportFile, formatBytes, listFiles, listVMs,
+  persistenceStatus, removeFile, saveLocalFile
 } from "./storage.js";
 import { FrameRenderer } from "./renderer.js";
 
@@ -26,16 +27,63 @@ let progressBytes = 0;
 let progressAt = performance.now();
 
 const ramSelector = byId("ram-selector");
-const maxRam = Math.min(1536, Math.floor(((navigator.deviceMemory || 4) * 1024) / 2));
-for (const value of [256, 512, 768, 1024, 1536].filter((ram) => ram <= maxRam)) {
-  ramSelector.add(new Option(value >= 1024 ? `${value / 1024} GB` : `${value} MB`, String(value)));
+const diskSizeSelector = byId("disk-size-selector");
+for (const value of RAM_SIZES) {
+  ramSelector.add(new Option(formatRam(value), String(value)));
 }
-if (!ramSelector.options.length) ramSelector.add(new Option("256 MB", "256"));
-ramSelector.value = ramSelector.querySelector('option[value="512"]') ? "512" : ramSelector.options[0].value;
+for (const value of DISK_SIZES) {
+  const gib = value / 1024 ** 3;
+  diskSizeSelector.add(new Option(`${gib} GiB`, String(value)));
+}
+ramSelector.value = "512";
+diskSizeSelector.value = String(DEFAULT_DISK_SIZE);
 
 function setMessage(message, type = "") {
   loaderMessage.textContent = message;
   loaderMessage.className = `loader-message ${type}`.trim();
+}
+
+function formatRam(mib) {
+  return mib >= 1024 ? `${mib / 1024} GiB` : `${mib} MiB`;
+}
+
+function supportsSharedMemory64() {
+  try {
+    const memory = new WebAssembly.Memory({ initial: 1n, maximum: 1n, shared: true, address: "i64" });
+    return memory.buffer instanceof SharedArrayBuffer;
+  } catch {
+    return false;
+  }
+}
+
+function highRamWarningDismissed() {
+  try {
+    return localStorage.getItem("qemu-wasm.skip-high-ram-warning") === "true";
+  } catch (error) {
+    console.warn("Could not read the high-RAM warning preference:", error);
+    return false;
+  }
+}
+
+function confirmHighRam(ram) {
+  if (ram < 4096 || highRamWarningDismissed()) return Promise.resolve(true);
+  const dialog = byId("ram-warning-dialog");
+  const checkbox = byId("skip-high-ram-warning");
+  checkbox.checked = false;
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      const proceed = dialog.returnValue === "continue";
+      if (proceed && checkbox.checked) {
+        try {
+          localStorage.setItem("qemu-wasm.skip-high-ram-warning", "true");
+        } catch (error) {
+          console.warn("Could not save the high-RAM warning preference:", error);
+        }
+      }
+      resolve(proceed);
+    }, { once: true });
+    dialog.showModal();
+  });
 }
 
 function progress(detail) {
@@ -173,7 +221,7 @@ function renderMachineList() {
     name.textContent = vm.name;
     const meta = document.createElement("span");
     const imageExt = vm.image.match(/\.(iso|img)$/i)?.[1]?.toUpperCase() || "IMAGE";
-    meta.textContent = `${imageExt} · ${vm.ram} MB RAM`;
+    meta.textContent = `${imageExt} · ${formatRam(vm.ram)} RAM · ${vm.diskSize / 1024 ** 3} GiB disk`;
     const state = document.createElement("span");
     state.className = `vm-state ${vm.id === activeVM?.id ? "running" : ""}`;
     state.textContent = vm.id === activeVM?.id ? "Running" : "Saved on this device";
@@ -189,7 +237,7 @@ function selectMachine(id) {
   renderMachineList();
   const selected = Boolean(vm);
   byId("active-vm-name").textContent = vm?.name || "Select a VM";
-  byId("active-vm-details").textContent = vm ? `${vm.image} · ${vm.ram} MB RAM · QEMU-WASM x86_64` : "";
+  byId("active-vm-details").textContent = vm ? `${vm.image} · ${formatRam(vm.ram)} RAM · ${vm.diskSize / 1024 ** 3} GiB disk · QEMU-WASM x86_64` : "";
   byId("start-vm-button").disabled = !selected || activeVM?.id === id || startInProgress;
   byId("stop-vm-button").disabled = activeVM?.id !== id;
   byId("reset-vm-button").disabled = activeVM?.id !== id;
@@ -208,10 +256,13 @@ async function createMachine() {
   const image = byId("cached-image").value || selectedImage;
   if (!image) throw new StorageError("Choose an existing image or load an ISO, IMG, or ZIP first.");
   if (machines.length >= MAX_VMS) throw new StorageError(`You can create at most ${MAX_VMS} VMs.`);
+  const ram = Number(ramSelector.value);
+  if (!await confirmHighRam(ram)) return;
   const vm = await createVM({
     name: byId("vm-name").value,
     image,
-    ram: Number(ramSelector.value)
+    ram,
+    diskSize: Number(diskSizeSelector.value)
   });
   machines = await listVMs();
   selectedId = vm.id;
@@ -304,6 +355,10 @@ async function startMachine() {
   if (!vm || startInProgress) return;
   if (!window.crossOriginIsolated) {
     byId("display-status").textContent = "Cross-origin isolation is required for QEMU-WASM. Reload over HTTPS.";
+    return;
+  }
+  if (!supportsSharedMemory64()) {
+    byId("display-status").textContent = "This QEMU build requires shared WebAssembly memory64, which this browser does not support.";
     return;
   }
   startInProgress = true;
@@ -402,6 +457,14 @@ fetch("./qemu/qemu-system-x86_64.js", { method: "HEAD" }).then((response) => {
 
 byId("cached-image").addEventListener("change", (event) => {
   selectedImage = event.target.value;
+});
+ramSelector.addEventListener("change", () => {
+  byId("ram-choice-warning").hidden = Number(ramSelector.value) < 4096;
+});
+diskSizeSelector.addEventListener("change", (event) => {
+  const gib = Number(event.target.value) / 1024 ** 3;
+  byId("disk-size-label").textContent = `Persistent ${gib} GiB virtual disk`;
+  byId("disk-size-description").textContent = `Sparse virtual capacity; actual OPFS usage grows with guest writes and is limited by this browser's storage quota.`;
 });
 byId("url-form").addEventListener("submit", async (event) => {
   event.preventDefault();

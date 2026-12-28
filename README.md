@@ -1,6 +1,6 @@
 # QEMU-WASM Studio
 
-A static, browser-based VM manager using upstream QEMU-WASM (x86_64 only; no v86). Create up to 10 VMs from your own ISO/IMG files, keep their configuration and writable 32 GiB virtual disks in OPFS, and return to the same machines after reload.
+A static, browser-based VM manager using upstream QEMU-WASM (x86_64 only; no v86). Create up to 10 VMs from your own ISO/IMG files, keep their configuration and writable 64 or 128 GiB virtual disks in OPFS, and return to the same machines after reload.
 
 ## Deploy
 
@@ -14,7 +14,9 @@ The first QEMU build can take several minutes. Its artifacts are included in the
 
 The first screen accepts a local ISO/IMG/ZIP or a direct HTTP(S) URL. Image transfers and Zip64 extraction stream into OPFS in chunks, check available quota, and remove partial outputs on cancellation or failure. Remote downloads require CORS; remote ZIPs additionally require range support. If the origin blocks access, use the direct link to download locally, then choose the file.
 
-VM metadata and each VM's sparse 32 GiB virtual disk are stored in OPFS. The disk grows as the guest writes data; browser quota still limits actual storage. VM deletion removes its disk but retains cached images. The manager offers disk export, cached-image removal, and OPFS clearing.
+VM metadata and each VM's sparse 64 or 128 GiB virtual disk are stored in OPFS. The disk grows as the guest writes data; browser quota still limits actual storage, so these are virtual capacities, not reserved space. Existing 32 GiB VM disks remain at their original size. VM deletion removes its disk but retains cached images. The manager offers disk export, cached-image removal, and OPFS clearing.
+
+The QEMU build targets Emscripten memory64 and exposes guest RAM settings up to 12 GiB. Memory64 is experimental in the pinned Emscripten release and requires a browser with shared WebAssembly memory64 support; high-RAM configurations can exhaust system memory or crash the tab. A confirmation warning appears for high-memory VMs and can be disabled persistently.
 
 ## c2w-net guest networking
 

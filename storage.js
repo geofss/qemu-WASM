@@ -3,7 +3,10 @@ const IMAGE_EXTENSION = /\.(?:iso|img)$/i;
 const validInputExtension = /\.(?:iso|img|zip)$/i;
 const VM_MANIFEST = "qemu-vms.json";
 export const MAX_VMS = 10;
-export const DEFAULT_DISK_SIZE = 32 * 1024 ** 3;
+export const LEGACY_DISK_SIZE = 32 * 1024 ** 3;
+export const DEFAULT_DISK_SIZE = 64 * 1024 ** 3;
+export const DISK_SIZES = [DEFAULT_DISK_SIZE, 128 * 1024 ** 3];
+export const RAM_SIZES = [256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 10240, 12288];
 let zipModule;
 let vmMutation = Promise.resolve();
 
@@ -119,12 +122,12 @@ export async function listVMs() {
     typeof vm.name !== "string" || !vm.name.trim() || vm.name.length > 60 ||
     typeof vm.image !== "string" || safeName(vm.image) !== vm.image || !IMAGE_EXTENSION.test(vm.image) ||
     vm.disk !== `disk-${vm.id}.img` ||
-    ![256, 512, 768, 1024, 1536].includes(vm.ram) ||
-    (vm.diskSize !== undefined && vm.diskSize !== DEFAULT_DISK_SIZE)
+    !RAM_SIZES.includes(vm.ram) ||
+    (vm.diskSize !== undefined && ![LEGACY_DISK_SIZE, ...DISK_SIZES].includes(vm.diskSize))
   )) {
     throw new StorageError("The saved VM registry is invalid. The cached images and disks have not been changed.");
   }
-  return value.map((vm) => ({ ...vm, diskSize: vm.diskSize ?? DEFAULT_DISK_SIZE }));
+  return value.map((vm) => ({ ...vm, diskSize: vm.diskSize ?? LEGACY_DISK_SIZE }));
 }
 
 async function saveVMs(vms) {
@@ -153,11 +156,13 @@ function serializeVMMutation(operation) {
   return result;
 }
 
-export async function createVM({ name, image, ram = 512 }) {
+export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK_SIZE }) {
   return serializeVMMutation(async () => {
     const cleanName = String(name || "").trim().slice(0, 60);
     if (!cleanName) throw new StorageError("Enter a name for this VM.");
     if (!IMAGE_EXTENSION.test(image || "")) throw new StorageError("Choose a cached .iso or .img image first.");
+    if (!RAM_SIZES.includes(ram)) throw new StorageError("Choose a supported guest RAM size.");
+    if (!DISK_SIZES.includes(diskSize)) throw new StorageError("Choose a supported virtual disk size.");
     const root = await rootDirectory();
     const imageName = safeName(image);
     await root.getFileHandle(imageName);
@@ -169,8 +174,8 @@ export async function createVM({ name, image, ram = 512 }) {
       name: cleanName,
       image: imageName,
       disk: `disk-${id}.img`,
-      diskSize: DEFAULT_DISK_SIZE,
-      ram: [256, 512, 768, 1024, 1536].includes(ram) ? ram : 512,
+      diskSize,
+      ram,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

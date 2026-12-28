@@ -73,9 +73,12 @@
             <input id="vm-name" class="text-input" maxlength="60" placeholder="My new VM" value="My VM">
             <label class="field-label" for="ram-selector">Guest memory</label>
             <select id="ram-selector" class="wide-select" aria-label="Guest memory"></select>
+            <p id="ram-choice-warning" class="ram-choice-warning" hidden>High-memory guests require a memory64-capable browser and enough free system memory. QEMU may fail or the browser tab may close.</p>
+            <label class="field-label" for="disk-size-selector">Persistent disk capacity</label>
+            <select id="disk-size-selector" class="wide-select" aria-label="Persistent disk capacity"></select>
             <div class="disk-info">
               <span class="disk-symbol">◫</span>
-              <div><strong>Persistent 32 GiB virtual disk</strong><small>A sparse writable per-machine disk is created in OPFS and grows as used.</small></div>
+              <div><strong id="disk-size-label">Persistent 64 GiB virtual disk</strong><small id="disk-size-description">Sparse virtual capacity; actual OPFS usage grows with guest writes and is limited by this browser's storage quota.</small></div>
             </div>
             <p class="storage-message">The browser will check available quota before storing large images. Nothing is uploaded to this site.</p>
             <button class="button primary create-button" id="create-vm-button" type="button">Create VM</button>
@@ -157,6 +160,18 @@
           <div id="cached-files" class="cached-files" aria-live="polite"></div>
         </section>
       </section>
+      <dialog id="ram-warning-dialog" class="warning-dialog" aria-labelledby="ram-warning-title" aria-describedby="ram-warning-description">
+        <form method="dialog">
+          <p class="eyebrow">HIGH MEMORY CONFIGURATION</p>
+          <h2 id="ram-warning-title">This VM may use a lot of memory</h2>
+          <p id="ram-warning-description">Large guest RAM settings require WebAssembly memory64 support and substantial free memory on your device. The guest may fail to start or make the browser unresponsive. Actual browser and device limits still apply.</p>
+          <label class="warning-dismiss"><input id="skip-high-ram-warning" type="checkbox"> Don’t show this warning automatically again</label>
+          <div class="warning-actions">
+            <button class="button secondary" value="cancel">Go back</button>
+            <button class="button primary" value="continue">Continue</button>
+          </div>
+        </form>
+      </dialog>
       <footer><span>QEMU-WASM Studio</span><span>Use OS media that you are licensed to use. Images remain on your device.</span></footer>
     </main>
     <script src="./coi-serviceworker.js"></script>

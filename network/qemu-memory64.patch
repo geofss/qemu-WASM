@@ -1,0 +1,11 @@
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -515,5 +515,7 @@
+     CPU_CFLAGS="-m64 -mcx16"
+     ;;
+   wasm32)
+     CPU_CFLAGS="-m32" ;;
++  wasm64)
++    ;;
+ esac
