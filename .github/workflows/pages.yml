@@ -46,12 +46,12 @@ jobs:
       - name: Build Emscripten toolchain image
         run: |
           git -C qemu-src apply "$GITHUB_WORKSPACE/network/qemu-memory64.patch"
+          # Keep the autotools triplet for this pinned libffi; MEMORY64 is selected in CFLAGS.
           sed -i \
             -e 's#https://zlib.net/zlib-#https://github.com/madler/zlib/archive/refs/tags/v#' \
             -e 's#ZLIB_VERSION.tar.xz#ZLIB_VERSION.tar.gz#' \
             -e 's#tar xJC /zlib#tar xzC /zlib#' \
             -e 's/-sWASM_BIGINT /-sWASM_BIGINT -sMEMORY64=1 /g' \
-            -e 's/wasm32-unknown-linux/wasm64-unknown-linux/g' \
             -e "s/cpu_family = 'wasm32'/cpu_family = 'wasm64'/g" \
             -e "s/cpu = 'wasm32'/cpu = 'wasm64'/g" \
             -e 's#emconfigure ./configure --prefix=/build/target/#emconfigure ./configure --host=$CHOST --prefix=/build/target/#' \
