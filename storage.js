@@ -1,7 +1,11 @@
 const ZIP_MODULE = "https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.7.57/+esm";
 const IMAGE_EXTENSION = /\.(?:iso|img)$/i;
 const validInputExtension = /\.(?:iso|img|zip)$/i;
+const VM_MANIFEST = "qemu-vms.json";
+export const MAX_VMS = 10;
+export const DEFAULT_DISK_SIZE = 32 * 1024 ** 3;
 let zipModule;
+let vmMutation = Promise.resolve();
 
 export class StorageError extends Error {
   constructor(message, options = {}) {
@@ -96,6 +100,107 @@ async function getZip() {
 
 function report(options, detail) {
   options.onProgress?.(detail);
+}
+
+export async function listVMs() {
+  const root = await rootDirectory();
+  let handle;
+  try {
+    handle = await root.getFileHandle(VM_MANIFEST);
+  } catch (error) {
+    if (error.name === "NotFoundError") return [];
+    throw error;
+  }
+  const file = await handle.getFile();
+  if (file.size > 1024 * 1024) throw new StorageError("The VM registry is unexpectedly large and cannot be safely read.");
+  const value = JSON.parse(await file.text());
+  if (!Array.isArray(value) || value.length > MAX_VMS || value.some((vm) =>
+    typeof vm.id !== "string" || !/^[a-f0-9-]{36}$/i.test(vm.id) ||
+    typeof vm.name !== "string" || !vm.name.trim() || vm.name.length > 60 ||
+    typeof vm.image !== "string" || safeName(vm.image) !== vm.image || !IMAGE_EXTENSION.test(vm.image) ||
+    vm.disk !== `disk-${vm.id}.img` ||
+    ![256, 512, 768, 1024, 1536].includes(vm.ram) ||
+    (vm.diskSize !== undefined && vm.diskSize !== DEFAULT_DISK_SIZE)
+  )) {
+    throw new StorageError("The saved VM registry is invalid. The cached images and disks have not been changed.");
+  }
+  return value.map((vm) => ({ ...vm, diskSize: vm.diskSize ?? DEFAULT_DISK_SIZE }));
+}
+
+async function saveVMs(vms) {
+  const root = await rootDirectory();
+  const payload = JSON.stringify(vms);
+  await checkCapacity(new TextEncoder().encode(payload).byteLength, VM_MANIFEST);
+  await requestPersistence();
+  const handle = await root.getFileHandle(VM_MANIFEST, { create: true });
+  let writable;
+  try {
+    writable = await handle.createWritable({ keepExistingData: false });
+    await writable.write(payload);
+    await writable.close();
+  } catch (error) {
+    try { await writable?.abort(); } catch {}
+    if (error?.name === "QuotaExceededError") {
+      throw new StorageError("Browser storage is full; the VM registry could not be updated.", { cause: error });
+    }
+    throw error;
+  }
+}
+
+function serializeVMMutation(operation) {
+  const result = vmMutation.then(operation, operation);
+  vmMutation = result.catch(() => {});
+  return result;
+}
+
+export async function createVM({ name, image, ram = 512 }) {
+  return serializeVMMutation(async () => {
+    const cleanName = String(name || "").trim().slice(0, 60);
+    if (!cleanName) throw new StorageError("Enter a name for this VM.");
+    if (!IMAGE_EXTENSION.test(image || "")) throw new StorageError("Choose a cached .iso or .img image first.");
+    const root = await rootDirectory();
+    const imageName = safeName(image);
+    await root.getFileHandle(imageName);
+    const vms = await listVMs();
+    if (vms.length >= MAX_VMS) throw new StorageError(`You can create at most ${MAX_VMS} VMs.`);
+    const id = crypto.randomUUID();
+    const vm = {
+      id,
+      name: cleanName,
+      image: imageName,
+      disk: `disk-${id}.img`,
+      diskSize: DEFAULT_DISK_SIZE,
+      ram: [256, 512, 768, 1024, 1536].includes(ram) ? ram : 512,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    const disk = await openDisk(id);
+    await disk.close();
+    try {
+      await saveVMs([...vms, vm]);
+    } catch (error) {
+      try { await removeFile(vm.disk); } catch (cleanupError) {
+        console.warn("Could not remove the new VM disk after registry failure:", cleanupError);
+      }
+      throw error;
+    }
+    return vm;
+  });
+}
+
+export async function deleteVM(id) {
+  return serializeVMMutation(async () => {
+    const vms = await listVMs();
+    const target = vms.find((vm) => vm.id === id);
+    if (!target) throw new StorageError("That VM no longer exists.");
+    await saveVMs(vms.filter((vm) => vm.id !== id));
+    try {
+      await removeFile(target.disk);
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+    }
+    return target;
+  });
 }
 
 export async function writeStream(name, readable, options = {}) {

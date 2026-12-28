@@ -1,4 +1,4 @@
-name: Deploy static site to GitHub Pages
+name: Build and deploy QEMU-WASM to GitHub Pages
 
 on:
   push:
@@ -15,22 +15,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out launcher
+        uses: actions/checkout@v4
+      - name: Check out pinned upstream QEMU-WASM
+        uses: actions/checkout@v4
+        with:
+          repository: ktock/qemu-wasm
+          ref: 0ef7b4e2814b231705d8371dd7997f5b72e70baf
+          path: qemu-src
+      - name: Check out pinned c2w-net proxy source
+        uses: actions/checkout@v4
+        with:
+          repository: ktock/container2wasm
+          ref: 3f0f9be4d5ee201ea1a12f9700e6e3ef52c8b345
+          path: c2w-src
+      - name: Set up Node.js for the c2w browser stack
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Set up Go for c2w-net-proxy WASI build
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.23.2
+          cache-dependency-path: c2w-src/extras/c2w-net-proxy/go.sum
+      - name: Verify Docker is available
+        run: docker info
+      - name: Build Emscripten toolchain image
+        run: docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
+      - name: Start QEMU build container
+        run: docker run --rm -d --name build-qemu-wasm -v "$GITHUB_WORKSPACE/qemu-src:/qemu:ro" buildqemu
+      - name: Configure and compile QEMU-WASM x86_64
+        run: |
+          docker exec build-qemu-wasm emconfigure /qemu/configure \
+            --static --target-list=x86_64-softmmu --cpu=wasm32 --cross-prefix= \
+            --without-default-features --enable-system --with-coroutine=fiber --enable-virtfs \
+            --extra-cflags='-O3 -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sTOTAL_MEMORY=2300MB -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js' \
+            --extra-cxxflags='-O3 -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sTOTAL_MEMORY=2300MB -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js' \
+            --extra-ldflags='-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS'
+          docker exec build-qemu-wasm emmake make -j 4 qemu-system-x86_64
+      - name: Build c2w-net browser bridge and WASI proxy
+        run: |
+          git -C qemu-src apply "$GITHUB_WORKSPACE/network/c2w-stack-lifecycle.patch"
+          mkdir -p dist/qemu/network
+          cd qemu-src/examples/networking/htdocs
+          npm ci
+          QEMU_WASM_SOURCE="$GITHUB_WORKSPACE/qemu-src" \
+            QEMU_NETWORK_OUT="$GITHUB_WORKSPACE/dist/qemu/network" \
+            npx webpack --config "$GITHUB_WORKSPACE/network/webpack.config.js"
+          cd "$GITHUB_WORKSPACE/c2w-src/extras/c2w-net-proxy"
+          GOOS=wasip1 GOARCH=wasm go build -trimpath \
+            -o "$GITHUB_WORKSPACE/dist/qemu/network/c2w-net-proxy.wasm" .
+          gzip -n -9 -c "$GITHUB_WORKSPACE/dist/qemu/network/c2w-net-proxy.wasm" \
+            > "$GITHUB_WORKSPACE/dist/qemu/network/c2w-net-proxy.wasm.gzip"
+      - name: Assemble static site and QEMU firmware
+        run: |
+          mkdir -p dist/qemu/bios
+          mkdir -p dist/qemu/licenses
+          cp index.html styles.css vm-manager.css app.js storage.js renderer.js \
+            coi-serviceworker.js disk-worker.js qemu-runtime.js qemu-runtime-worker.js favicon.svg dist/
+          for asset in qemu-system-x86_64.js qemu-system-x86_64.wasm qemu-system-x86_64.worker.js; do
+            docker cp "build-qemu-wasm:/build/$asset" "dist/qemu/$asset"
+          done
+          for firmware in bios-256k.bin vgabios-stdvga.bin kvmvapic.bin linuxboot_dma.bin efi-virtio.rom; do
+            cp "qemu-src/pc-bios/$firmware" "dist/qemu/bios/$firmware"
+          done
+          cp qemu-src/COPYING qemu-src/COPYING.LIB qemu-src/pc-bios/README dist/qemu/licenses/
+          mkdir -p dist/qemu/licenses/c2w-net-proxy
+          cp c2w-src/LICENSE c2w-src/extras/c2w-net-proxy/go.mod \
+            c2w-src/extras/c2w-net-proxy/go.sum dist/qemu/licenses/c2w-net-proxy/
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
   deploy:
+    needs: build
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-      - name: Upload root directory
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: .
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

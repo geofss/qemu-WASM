@@ -1,29 +1,44 @@
-# qemu-WASM
+# QEMU-WASM Studio
 
-Static, QEMU-WASM-only browser launcher for GitHub Pages. It includes presets for modern 64-bit and classic x86 systems, streamed image intake, Zip64 extraction, OPFS-backed files and disks, and a WebGPU/WebGL2/Canvas 2D display renderer. No v86 runtime is used or included.
+A static, browser-based VM manager using upstream QEMU-WASM (x86_64 only; no v86). Create up to 10 VMs from your own ISO/IMG files, keep their configuration and writable 32 GiB virtual disks in OPFS, and return to the same machines after reload.
 
 ## Deploy
 
-The workflow in `.github/workflows/pages.yml` enables GitHub Pages and publishes the repository root on pushes to `main`.
+`.github/workflows/pages.yml` checks out pinned upstream QEMU-WASM and c2w-net sources, builds QEMU with Emscripten in Docker, builds the browser network stack and WASI proxy, then deploys the static site to GitHub Pages on pushes to `main`. Generated QEMU `.wasm`, JavaScript, and BIOS files are deployed as workflow artifacts, not committed to the repository.
 
-Serve the site over HTTPS (GitHub Pages does this automatically). `coi-serviceworker.js` adds COOP/COEP response headers through a service worker so `crossOriginIsolated` and `SharedArrayBuffer` can be enabled on static hosting. The worker prefers COEP `credentialless`, using `require-corp` when the browser lacks credentialless support.
+Serve the app over HTTPS; the root `coi-serviceworker.js` supplies COOP/COEP headers for `SharedArrayBuffer` and synchronous OPFS access.
 
-## QEMU-WASM runtime integration
+The first QEMU build can take several minutes. Its artifacts are included in the Pages deployment under `qemu/`.
 
-This repository does not contain QEMU-WASM binaries, BIOS/firmware, or operating-system images. Those files are intentionally not fabricated or downloaded by the launcher. Add a QEMU-WASM bundle that exposes `window.QemuWasm.start(options)` before using **Launch selected**. The launcher passes:
+## VM storage and image loading
 
-- `binary`, `args`, `preset`, `image`, and the Wisp relay URL.
-- `disk`, an OPFS disk session exposing `read(offset, length)`, `write(offset, Uint8Array)`, `flush()`, and `close()`; calls are serviced by `disk-worker.js` with `FileSystemSyncAccessHandle`.
-- `canvas`, `onFramebuffer(frame)` and `onStatus(status)` for display updates. Frames can be `ImageData`, `ImageBitmap`, or another Canvas 2D drawable with `width` and `height`.
+The first screen accepts a local ISO/IMG/ZIP or a direct HTTP(S) URL. Image transfers and Zip64 extraction stream into OPFS in chunks, check available quota, and remove partial outputs on cancellation or failure. Remote downloads require CORS; remote ZIPs additionally require range support. If the origin blocks access, use the direct link to download locally, then choose the file.
 
-The network relay is configured as `wss://wisp-relay-ik4l.onrender.com/`. A runtime adapter must translate the disk session and relay configuration into the chosen QEMU-WASM build's API; QEMU-WASM builds do not share one universal JavaScript API.
+VM metadata and each VM's sparse 32 GiB virtual disk are stored in OPFS. The disk grows as the guest writes data; browser quota still limits actual storage. VM deletion removes its disk but retains cached images. The manager offers disk export, cached-image removal, and OPFS clearing.
 
-## Storage and large images
+## c2w-net guest networking
 
-Images are streamed into OPFS in small chunks and are not materialized as large `ArrayBuffer` or `Blob` objects. Local ZIPs use zip.js `BlobReader`; remote ZIPs use the zip.js HTTP range reader when available. Matching `.iso` and `.img` entries are extracted directly into OPFS. Browser quota is checked before writes, and failed/cancelled writes remove partial files. Export streams a disk to the browser's Save File picker; that API is currently required for large-file export.
+QEMU connects to the upstream c2w-net browser network stack through its socket backend. c2w-net runs in a worker and makes HTTP(S) requests using the browser Fetch API; it requires no separate network daemon or Wisp relay. Network access is consequently limited by browser CORS rules and c2w-net's HTTP(S)-only proxy.
 
-OPFS storage is origin-specific and browser-managed. Persistence requests are made when saving. The browser may deny persistent storage or impose quota limits; check the storage indicator before relying on local state. Do not clear site data if you need to keep installed systems.
+Inside a Linux guest, bring up the virtio NIC with DHCP, mount the `wasm0` 9p share, and configure the HTTP(S) proxy and certificate. For example:
 
-## Security and compatibility
+```sh
+udhcpc -i eth0
+mkdir -p /mnt/wasm0
+mount -t 9p -o trans=virtio,version=9p2000.L wasm0 /mnt/wasm0
+export SSL_CERT_FILE=/mnt/wasm0/proxy.crt
+export http_proxy=http://192.168.127.253:80
+export https_proxy=http://192.168.127.253:80
+```
 
-Use trusted images and keep the tab open during transfers. Remote URLs require CORS; remote ZIPs additionally require byte-range support. If the origin blocks these requests, use the direct link to download locally, then drag the file into the page. WebGPU, WebGL2, synchronous OPFS access handles, and the Save File picker vary by browser.
+Proxy and certificate setup varies by guest OS; Windows guests need equivalent manual configuration.
+
+## Current runtime limits
+
+The QEMU build currently uses a serial console. Its output and input appear in the terminal panel; the WebGPU/WebGL2/Canvas renderer is not yet connected to a QEMU graphical framebuffer.
+
+## Third-party code and firmware
+
+The deployment builds pinned [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm/tree/0ef7b4e2814b231705d8371dd7997f5b72e70baf) and [`ktock/container2wasm`](https://github.com/ktock/container2wasm/tree/3f0f9be4d5ee201ea1a12f9700e6e3ef52c8b345) sources. QEMU is distributed under its applicable GPL terms; its license texts and firmware notices, plus c2w-net's license and Go module metadata, are included in the Pages artifact. `@zip.js/zip.js` is loaded as an ESM from jsDelivr for Zip64 extraction.
+
+OPFS data is origin-specific and browser-managed. Persistence requests can be denied and storage quotas vary. Export important disks and do not clear site data if you need to keep installed systems.

@@ -1,0 +1,18 @@
+diff --git a/examples/networking/htdocs/stack.js b/examples/networking/htdocs/stack.js
+--- a/examples/networking/htdocs/stack.js
++++ b/examples/networking/htdocs/stack.js
+@@ -35,4 +35,14 @@ export function Start(address, stackWorkerFile, stackImage, readyCallback) {
+     let conn = createStack(stackWorker, stackImage, readyCallback);
+     registerConnBuffer(conn.toNet, conn.fromNet);
+     registerMetaBuffer(conn.metaFromNet);
++    return {
++        stop() {
++            worker.stop?.();
++            stackWorker.terminate();
++            curSocket?.close?.();
++            curSocket = null;
++            accepted = false;
++            eventQueue = [];
++        }
++    };
+ }

@@ -1,103 +1,37 @@
 import {
-  StorageError, clearStorage, downloadImage, estimateStorage, exportFile,
-  formatBytes, listFiles, openDisk, persistenceStatus, removeFile, saveLocalFile
+  MAX_VMS, StorageError, clearStorage, createVM, deleteVM, downloadImage, estimateStorage,
+  exportFile, formatBytes, listFiles, listVMs, persistenceStatus, removeFile, saveLocalFile
 } from "./storage.js";
 import { FrameRenderer } from "./renderer.js";
 
-const presets = [
-  { era: "Modern 64-bit", id: "ubuntu-2604", name: "Ubuntu 26.04", binary: "qemu-system-x86_64", machine: "q35", cpu: "max", ram: 4096 },
-  { era: "Modern 64-bit", id: "ubuntu-2404", name: "Ubuntu 24.04", binary: "qemu-system-x86_64", machine: "q35", cpu: "max", ram: 4096 },
-  { era: "Modern 64-bit", id: "debian-12", name: "Debian 12", binary: "qemu-system-x86_64", machine: "q35", cpu: "max", ram: 4096 },
-  { era: "Modern 64-bit", id: "tiny11", name: "Tiny11", binary: "qemu-system-x86_64", machine: "q35", cpu: "max", ram: 4096 },
-  { era: "Modern 64-bit", id: "tiny10", name: "Tiny10", binary: "qemu-system-x86_64", machine: "q35", cpu: "max", ram: 4096 },
-  { era: "Modern 64-bit", id: "windows-7", name: "Windows 7", binary: "qemu-system-x86_64", machine: "pc", cpu: "Nehalem", ram: 3072 },
-  { era: "Modern 64-bit", id: "windows-vista", name: "Windows Vista", binary: "qemu-system-x86_64", machine: "pc", cpu: "Penryn", ram: 3072 },
-  { era: "Classic x86", id: "windows-xp", name: "Windows XP", binary: "qemu-system-i386", machine: "pc", cpu: "pentium3", ram: 1024 },
-  { era: "Classic x86", id: "windows-2000", name: "Windows 2000", binary: "qemu-system-i386", machine: "pc", cpu: "pentium3", ram: 512 },
-  { era: "Classic x86", id: "windows-nt-50", name: "Windows NT 5.0", binary: "qemu-system-i386", machine: "pc", cpu: "pentium2", ram: 512 },
-  { era: "Classic x86", id: "windows-nt-40", name: "Windows NT 4.0", binary: "qemu-system-i386", machine: "pc", cpu: "pentium", ram: 256 },
-  { era: "Classic x86", id: "windows-nt-351", name: "Windows NT 3.51", binary: "qemu-system-i386", machine: "pc", cpu: "486", ram: 128 },
-  { era: "Classic x86", id: "windows-98", name: "Windows 98", binary: "qemu-system-i386", machine: "pc", cpu: "pentium", ram: 512 },
-  { era: "Classic x86", id: "windows-95", name: "Windows 95", binary: "qemu-system-i386", machine: "pc", cpu: "pentium", ram: 256 },
-  { era: "Classic x86", id: "windows-31", name: "Windows 3.1", binary: "qemu-system-i386", machine: "pc", cpu: "486", ram: 32 },
-  { era: "Classic x86", id: "windows-30", name: "Windows 3.0", binary: "qemu-system-i386", machine: "pc", cpu: "386", ram: 16 },
-  { era: "Classic x86", id: "windows-20", name: "Windows 2.0", binary: "qemu-system-i386", machine: "pc", cpu: "286", ram: 8 },
-  { era: "Classic x86", id: "windows-101", name: "Windows 1.01", binary: "qemu-system-i386", machine: "pc", cpu: "8086", ram: 1 },
-  { era: "Classic x86", id: "msdos-60", name: "MS-DOS 6.0", binary: "qemu-system-i386", machine: "pc", cpu: "486", ram: 16 }
-];
-
 const byId = (id) => document.getElementById(id);
-const form = byId("url-form");
 const loaderMessage = byId("loader-message");
 const progressWrap = byId("progress-wrap");
 const directDownload = byId("direct-download");
 const quotaProgress = byId("quota-progress");
 let renderCanvas = byId("vm-screen");
-let selected = presets[0];
-let activeImage = "";
-let activeDisk = "";
+let machines = [];
+let selectedId = "";
+let selectedImage = "";
 let activeVM;
-let activeDiskSession;
+let qemuProcess;
+let activeNetworkStop;
+let c2wBundlePromise;
+let startInProgress = false;
 let transferController;
-let lastStorageFiles = [];
+let cachedFiles = [];
 let renderer;
 let rendererMode = "auto";
-let previousBytes = 0;
-let previousProgressAt = performance.now();
+let progressBytes = 0;
+let progressAt = performance.now();
 
-const systemMemory = Math.min(4096, Math.floor(((navigator.deviceMemory || 4) * 1024) / 2));
 const ramSelector = byId("ram-selector");
-for (const megabytes of [256, 512, 1024, 2048, 3072, 4096].filter((value) => value <= systemMemory)) {
-  const option = document.createElement("option");
-  option.value = String(megabytes);
-  option.textContent = megabytes >= 1024 ? `${megabytes / 1024} GB` : `${megabytes} MB`;
-  ramSelector.append(option);
+const maxRam = Math.min(1536, Math.floor(((navigator.deviceMemory || 4) * 1024) / 2));
+for (const value of [256, 512, 768, 1024, 1536].filter((ram) => ram <= maxRam)) {
+  ramSelector.add(new Option(value >= 1024 ? `${value / 1024} GB` : `${value} MB`, String(value)));
 }
-if (!ramSelector.options.length) {
-  const option = new Option("256 MB", "256");
-  ramSelector.add(option);
-}
-
-function renderPresets() {
-  const host = byId("preset-groups");
-  host.replaceChildren();
-  for (const era of [...new Set(presets.map((preset) => preset.era))]) {
-    const section = document.createElement("section");
-    const title = document.createElement("h3");
-    title.className = "era-title";
-    title.textContent = era;
-    const grid = document.createElement("div");
-    grid.className = "preset-grid";
-    for (const preset of presets.filter((item) => item.era === era)) {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "preset-card";
-      card.dataset.preset = preset.id;
-      card.setAttribute("aria-pressed", String(preset.id === selected.id));
-      const name = document.createElement("span");
-      name.className = "preset-name";
-      name.textContent = preset.name;
-      const meta = document.createElement("span");
-      meta.className = "preset-meta";
-      meta.textContent = `${preset.binary} · ${preset.machine}`;
-      card.append(name, meta);
-      card.addEventListener("click", () => selectPreset(preset));
-      grid.append(card);
-    }
-    section.append(title, grid);
-    host.append(section);
-  }
-}
-
-function selectPreset(preset) {
-  selected = preset;
-  document.querySelectorAll(".preset-card").forEach((card) => card.setAttribute("aria-pressed", String(card.dataset.preset === preset.id)));
-  byId("selected-description").textContent = `${preset.binary} · ${preset.machine} · ${preset.cpu} · default ${preset.ram >= 1024 ? `${preset.ram / 1024} GB` : `${preset.ram} MB`} RAM`;
-  const defaultRam = Math.min(preset.ram, systemMemory);
-  const option = [...ramSelector.options].find((item) => Number(item.value) >= defaultRam);
-  if (option) ramSelector.value = option.value;
-  activeDisk = `disk-${preset.id}.img`;
-}
+if (!ramSelector.options.length) ramSelector.add(new Option("256 MB", "256"));
+ramSelector.value = ramSelector.querySelector('option[value="512"]') ? "512" : ramSelector.options[0].value;
 
 function setMessage(message, type = "") {
   loaderMessage.textContent = message;
@@ -112,17 +46,33 @@ function progress(detail) {
   byId("progress-value").textContent = total ? `${Math.min(100, Math.floor(loaded / total * 100))}%` : formatBytes(loaded);
   byId("load-progress").value = total ? Math.min(1, loaded / total) : 0;
   const now = performance.now();
-  const speed = Math.max(0, loaded - previousBytes) / Math.max(.1, (now - previousProgressAt) / 1000);
-  previousBytes = loaded;
-  previousProgressAt = now;
+  const speed = Math.max(0, loaded - progressBytes) / Math.max(.1, (now - progressAt) / 1000);
+  progressBytes = loaded;
+  progressAt = now;
   byId("progress-details").textContent = `${formatBytes(loaded)}${total ? ` / ${formatBytes(total)}` : ""} · ${formatBytes(speed)}/s`;
 }
 
 function resetProgress() {
   progressWrap.hidden = true;
   byId("load-progress").value = 0;
-  previousBytes = 0;
-  previousProgressAt = performance.now();
+  progressBytes = 0;
+  progressAt = performance.now();
+}
+
+function imageFiles() {
+  return cachedFiles.filter((file) => /\.(iso|img)$/i.test(file.name));
+}
+
+function refreshImageChoices() {
+  const select = byId("cached-image");
+  const previous = selectedImage || select.value;
+  select.replaceChildren(new Option("Choose a cached ISO or IMG…", ""));
+  for (const file of imageFiles()) {
+    const option = new Option(`${file.name} · ${formatBytes(file.size)}`, file.name);
+    select.add(option);
+  }
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  selectedImage = select.value;
 }
 
 async function loadUrl(url) {
@@ -131,37 +81,35 @@ async function loadUrl(url) {
   directDownload.href = parsed.href;
   directDownload.hidden = false;
   transferController = new AbortController();
-  setMessage("Checking image and available browser storage…");
-  const result = await downloadImage(parsed.href, {
-    signal: transferController.signal,
-    onProgress: progress
-  });
+  setMessage("Checking image type and available browser storage…");
+  const result = await downloadImage(parsed.href, { signal: transferController.signal, onProgress: progress });
   const names = result.files?.map((file) => file.name) || [result.name];
-  activeImage = names.find((name) => /\.(iso|img)$/i.test(name)) || names[0] || "";
-  setMessage(`${names.length > 1 ? `${names.length} images extracted` : `${activeImage} saved`} to this browser.`, "success");
-  resetProgress();
   await refreshStorage();
+  refreshImageChoices();
+  selectedImage = names.find((name) => /\.(iso|img)$/i.test(name)) || "";
+  byId("cached-image").value = selectedImage;
+  setMessage(`${names.length > 1 ? `${names.length} images extracted` : `${selectedImage} saved`} to persistent OPFS.`, "success");
+  resetProgress();
 }
 
 async function loadFile(file) {
   directDownload.hidden = true;
   transferController = new AbortController();
   setMessage(`Checking space for ${file.name} (${formatBytes(file.size)})…`);
-  const result = await saveLocalFile(file, {
-    signal: transferController.signal,
-    onProgress: progress
-  });
+  const result = await saveLocalFile(file, { signal: transferController.signal, onProgress: progress });
   const names = result.files?.map((item) => item.name) || [result.name];
-  activeImage = names.find((name) => /\.(iso|img)$/i.test(name)) || names[0] || "";
-  setMessage(`${names.length > 1 ? `${names.length} images extracted` : `${activeImage} saved`} to this browser.`, "success");
-  resetProgress();
   await refreshStorage();
+  refreshImageChoices();
+  selectedImage = names.find((name) => /\.(iso|img)$/i.test(name)) || "";
+  byId("cached-image").value = selectedImage;
+  setMessage(`${names.length > 1 ? `${names.length} images extracted` : `${selectedImage} saved`} to persistent OPFS.`, "success");
+  resetProgress();
 }
 
 async function refreshStorage() {
   try {
     const [estimate, persisted, files] = await Promise.all([estimateStorage(), persistenceStatus(), listFiles()]);
-    lastStorageFiles = files;
+    cachedFiles = files;
     const quota = estimate.quota || 0;
     const usage = estimate.usage || 0;
     byId("quota-label").textContent = `${formatBytes(usage)} / ${formatBytes(quota)}`;
@@ -169,11 +117,11 @@ async function refreshStorage() {
     byId("storage-badge").textContent = `OPFS: ${persisted === "persistent" ? "persistent" : "best-effort"}`;
     byId("storage-badge").className = `badge ${persisted === "persistent" ? "good" : "warn"}`;
     byId("storage-message").textContent = persisted === "persistent"
-      ? "Browser storage is persistent. Images and virtual disks survive reloads."
-      : "This browser has not granted persistent storage; it may evict data when space is low.";
+      ? "Persistent storage is enabled. Images, VM records, and disks stay in this browser profile."
+      : "Browser storage is currently best-effort; the browser may evict it when space is low.";
     const list = byId("cached-files");
     list.replaceChildren();
-    for (const file of files) {
+    for (const file of files.filter((entry) => /\.(iso|img)$/i.test(entry.name))) {
       const row = document.createElement("div");
       row.className = "file-row";
       const filename = document.createElement("span");
@@ -183,6 +131,7 @@ async function refreshStorage() {
       row.append(filename, size);
       list.append(row);
     }
+    refreshImageChoices();
   } catch (error) {
     byId("storage-badge").textContent = "OPFS: unavailable";
     byId("storage-badge").className = "badge warn";
@@ -190,43 +139,217 @@ async function refreshStorage() {
   }
 }
 
-async function launch() {
-  if (!window.QemuWasm || typeof window.QemuWasm.start !== "function") {
-    byId("runtime-note").textContent = "The launcher is ready, but no QEMU-WASM runtime bundle is included in this repository yet. Add a QEMU-WASM runtime that exposes window.QemuWasm.start(options); OS installer images and BIOS/firmware are supplied separately.";
-    byId("display-status").textContent = "QEMU-WASM runtime bundle not installed";
+function showSetup(isNew = false) {
+  if (machines.length >= MAX_VMS) {
+    byId("setup-runtime-status").textContent = `You already have the maximum of ${MAX_VMS} VMs. Delete one before creating another.`;
     return;
   }
-  try {
-    await activeVM?.stop?.();
-    if (activeDiskSession) await activeDiskSession.close();
-    activeDiskSession = null;
-    const memory = Number(ramSelector.value);
-    if (memory > systemMemory) throw new StorageError(`RAM is capped at ${systemMemory} MB for this browser device.`);
-    const disk = await openDisk(selected.id, 0);
-    activeDiskSession = disk;
-    activeDisk = disk.name;
-    const fileNames = lastStorageFiles.map((file) => file.name);
-    const bootImage = activeImage || fileNames.find((name) => /\.(iso|img)$/i.test(name));
-    activeVM = await window.QemuWasm.start({
-      binary: selected.binary,
-      args: ["-machine", selected.machine, "-cpu", selected.cpu, "-m", String(memory), "-drive", `file=opfs:${disk.name},format=raw,if=ide`],
-      preset: { ...selected, memory },
-      disk,
-      image: bootImage || null,
-      canvas: renderCanvas,
-      networkRelay: "wss://wisp-relay-ik4l.onrender.com/",
-      onFramebuffer: (frame) => {
-        byId("screen-placeholder").hidden = true;
-        renderer.present(frame);
-      },
-      onStatus: (status) => { byId("display-status").textContent = status; }
+  byId("setup-screen").hidden = false;
+  byId("manager-screen").hidden = true;
+  byId("cancel-setup").hidden = !isNew;
+  byId("setup-vm-count").textContent = `${machines.length} / ${MAX_VMS} VMs`;
+  byId("vm-name").value = isNew ? `VM ${machines.length + 1}` : "My VM";
+}
+
+function showManager() {
+  byId("setup-screen").hidden = true;
+  byId("manager-screen").hidden = false;
+  byId("vm-count").textContent = `${machines.length} / ${MAX_VMS}`;
+  byId("new-vm-button").disabled = machines.length >= MAX_VMS;
+  byId("empty-machines").hidden = machines.length > 0;
+  renderMachineList();
+  selectMachine(selectedId || machines[0]?.id || "");
+}
+
+function renderMachineList() {
+  const list = byId("vm-list");
+  list.replaceChildren();
+  for (const vm of machines) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "vm-tile";
+    card.setAttribute("aria-current", String(vm.id === selectedId));
+    const name = document.createElement("strong");
+    name.textContent = vm.name;
+    const meta = document.createElement("span");
+    const imageExt = vm.image.match(/\.(iso|img)$/i)?.[1]?.toUpperCase() || "IMAGE";
+    meta.textContent = `${imageExt} · ${vm.ram} MB RAM`;
+    const state = document.createElement("span");
+    state.className = `vm-state ${vm.id === activeVM?.id ? "running" : ""}`;
+    state.textContent = vm.id === activeVM?.id ? "Running" : "Saved on this device";
+    card.append(name, meta, state);
+    card.addEventListener("click", () => selectMachine(vm.id));
+    list.append(card);
+  }
+}
+
+function selectMachine(id) {
+  selectedId = id;
+  const vm = machines.find((item) => item.id === id);
+  renderMachineList();
+  const selected = Boolean(vm);
+  byId("active-vm-name").textContent = vm?.name || "Select a VM";
+  byId("active-vm-details").textContent = vm ? `${vm.image} · ${vm.ram} MB RAM · QEMU-WASM x86_64` : "";
+  byId("start-vm-button").disabled = !selected || activeVM?.id === id || startInProgress;
+  byId("stop-vm-button").disabled = activeVM?.id !== id;
+  byId("reset-vm-button").disabled = activeVM?.id !== id;
+  byId("delete-vm-button").disabled = !selected;
+  byId("export-button").disabled = !selected;
+  byId("delete-image-button").disabled = !vm;
+  if (activeVM?.id !== id) {
+    byId("screen-placeholder").hidden = false;
+    byId("screen-title").textContent = vm ? "Machine saved in OPFS" : "Your VM is saved";
+    byId("screen-subtitle").textContent = vm ? "Start this machine to boot from its saved image and persistent disk." : "Create a VM to begin.";
+    byId("display-status").textContent = vm ? "QEMU-WASM is ready" : "No machine selected";
+  }
+}
+
+async function createMachine() {
+  const image = byId("cached-image").value || selectedImage;
+  if (!image) throw new StorageError("Choose an existing image or load an ISO, IMG, or ZIP first.");
+  if (machines.length >= MAX_VMS) throw new StorageError(`You can create at most ${MAX_VMS} VMs.`);
+  const vm = await createVM({
+    name: byId("vm-name").value,
+    image,
+    ram: Number(ramSelector.value)
+  });
+  machines = await listVMs();
+  selectedId = vm.id;
+  showManager();
+  await refreshStorage();
+}
+
+function loadC2wBundle() {
+  if (window.Stack?.Start) return Promise.resolve();
+  if (!c2wBundlePromise) {
+    c2wBundlePromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = new URL("./qemu/network/stack.js", import.meta.url).href;
+      script.onload = () => window.Stack?.Start
+        ? resolve()
+        : reject(new Error("The c2w-net browser bundle loaded without its Stack API."));
+      script.onerror = () => reject(new Error("Could not load the c2w-net browser stack from this Pages deployment."));
+      document.head.append(script);
+    }).catch((error) => {
+      c2wBundlePromise = null;
+      throw error;
     });
-    if (renderer.canvas !== renderCanvas) renderCanvas = renderer.canvas;
-    byId("runtime-note").textContent = "";
-    byId("display-status").textContent = `${selected.name} · ${memory} MB · running`;
-    await refreshStorage();
+  }
+  return c2wBundlePromise;
+}
+
+async function startC2wNetwork() {
+  await loadC2wBundle();
+  if (typeof DecompressionStream === "undefined") throw new Error("This browser does not support gzip decompression required by c2w-net.");
+  if (typeof MessageChannel === "undefined") throw new Error("This browser does not support the c2w-net worker bridge.");
+  const channel = new MessageChannel();
+  window.__qemuNetworkPort = channel.port1;
+  let stopStack;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try { stopStack?.stop(); }
+    finally {
+      channel.port1.close();
+      channel.port2.close();
+      if (window.__qemuNetworkPort === channel.port1) delete window.__qemuNetworkPort;
+    }
+  };
+  let timeout;
+  try {
+    const certificate = await new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error("c2w-net did not initialize. Check browser WASM/WASI support and reload.")), 30000);
+      stopStack = window.Stack.Start(
+        "http://localhost:9999/",
+        new URL("./qemu/network/stack-worker.js", import.meta.url).href,
+        new URL("./qemu/network/c2w-net-proxy.wasm.gzip", import.meta.url).href,
+        (value) => resolve(value instanceof Uint8Array ? value.slice() : new Uint8Array(value))
+      );
+    });
+    return { port: channel.port2, certificate, stop };
   } catch (error) {
-    byId("runtime-note").textContent = error.message;
+    stop();
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function stopMachine() {
+  if (!activeVM) return;
+  const vm = activeVM;
+  activeVM = null;
+  try {
+    await qemuProcess?.stop();
+  } finally {
+    qemuProcess = null;
+    activeNetworkStop?.();
+    activeNetworkStop = null;
+    renderMachineList();
+    if (selectedId === vm.id) {
+      byId("start-vm-button").disabled = false;
+      byId("stop-vm-button").disabled = true;
+      byId("reset-vm-button").disabled = true;
+      byId("screen-placeholder").hidden = false;
+      byId("screen-title").textContent = "Machine stopped";
+      byId("screen-subtitle").textContent = "Your disk changes are saved in OPFS.";
+      byId("display-status").textContent = "Stopped";
+    }
+  }
+}
+
+async function startMachine() {
+  const vm = machines.find((item) => item.id === selectedId);
+  if (!vm || startInProgress) return;
+  if (!window.crossOriginIsolated) {
+    byId("display-status").textContent = "Cross-origin isolation is required for QEMU-WASM. Reload over HTTPS.";
+    return;
+  }
+  startInProgress = true;
+  byId("start-vm-button").disabled = true;
+  let network;
+  try {
+    if (activeVM) await stopMachine();
+    byId("screen-placeholder").hidden = true;
+    byId("display-status").textContent = "Starting actual QEMU-WASM…";
+    byId("terminal-output").textContent = "";
+    byId("terminal-panel").hidden = false;
+    byId("display-status").textContent = "Starting c2w-net browser network stack…";
+    network = await startC2wNetwork();
+    const runtime = await import("./qemu-runtime.js");
+    const process = await runtime.startQemu(vm, {
+      networkPort: network.port,
+      proxyCertificate: network.certificate,
+      onOutput: (line) => {
+        const terminal = byId("terminal-output");
+        terminal.textContent = `${terminal.textContent}${line}`.slice(-30000);
+        terminal.scrollTop = terminal.scrollHeight;
+      },
+      onStatus: (status) => { byId("display-status").textContent = status; },
+      onError: (message) => { byId("display-status").textContent = `QEMU-WASM error: ${message}`; }
+    });
+    qemuProcess = process;
+    activeNetworkStop = network.stop;
+    network = null;
+    activeVM = vm;
+    renderMachineList();
+    byId("start-vm-button").disabled = true;
+    byId("stop-vm-button").disabled = false;
+    byId("reset-vm-button").disabled = false;
+    byId("display-status").textContent = `${vm.name} · QEMU-WASM running`;
+  } catch (error) {
+    network?.stop();
+    byId("screen-placeholder").hidden = false;
+    byId("screen-title").textContent = "QEMU-WASM could not start";
+    byId("screen-subtitle").textContent = error.message;
+    byId("display-status").textContent = "Runtime start failed";
+  } finally {
+    startInProgress = false;
+    const selected = machines.find((item) => item.id === selectedId);
+    byId("start-vm-button").disabled = !selected || activeVM?.id === selected.id;
+    byId("stop-vm-button").disabled = !selected || activeVM?.id !== selected.id;
+    byId("reset-vm-button").disabled = !selected || activeVM?.id !== selected.id;
   }
 }
 
@@ -247,60 +370,70 @@ async function initRenderer() {
   });
   renderer.onCanvas = (canvas) => {
     renderCanvas = canvas;
-    activeVM?.setCanvas?.(canvas);
+    qemuProcess?.setCanvas?.(canvas);
   };
-  try {
-    await renderer.init(rendererMode);
-    byId("display-status").textContent = `Display ready · ${renderer.active === "2d" ? "Canvas 2D" : renderer.active.toUpperCase()}`;
-  } catch (error) {
+  try { await renderer.init(rendererMode); }
+  catch (error) {
     byId("renderer-badge").textContent = "Renderer: unavailable";
     byId("renderer-badge").className = "badge warn";
     byId("display-status").textContent = error.message;
   }
 }
 
-renderPresets();
-selectPreset(selected);
+async function refreshMachines() {
+  machines = await listVMs();
+  selectedId = machines.some((vm) => vm.id === selectedId) ? selectedId : machines[0]?.id || "";
+  if (machines.length) showManager();
+  else showSetup(false);
+}
+
 initIsolationBadge();
 initRenderer();
-refreshStorage();
+Promise.all([refreshStorage(), refreshMachines()]).catch((error) => {
+  byId("setup-runtime-status").textContent = error.message;
+});
+fetch("./qemu/qemu-system-x86_64.js", { method: "HEAD" }).then((response) => {
+  byId("setup-runtime-status").textContent = response.ok
+    ? "Actual QEMU-WASM x86_64 runtime is ready."
+    : "Actual QEMU-WASM runtime is not built yet. Deploy the runtime build workflow first.";
+}).catch(() => {
+  byId("setup-runtime-status").textContent = "Actual QEMU-WASM runtime is not reachable.";
+});
 
-form.addEventListener("submit", async (event) => {
+byId("cached-image").addEventListener("change", (event) => {
+  selectedImage = event.target.value;
+});
+byId("url-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (machines.length >= MAX_VMS) return setMessage(`Delete a VM before adding more than ${MAX_VMS}.`, "error");
   const url = byId("image-url").value.trim();
   if (!url) return;
   directDownload.hidden = true;
-  setMessage("");
-  try {
-    await loadUrl(url);
-  } catch (error) {
+  try { await loadUrl(url); }
+  catch (error) {
     resetProgress();
-    if (error.name === "AbortError") setMessage("Transfer cancelled. Partial files were removed.");
-    else {
-      setMessage(error.message || "The image could not be loaded.", "error");
-      if (error.cause instanceof TypeError || /CORS|Range|cross-origin/i.test(error.message)) {
-        directDownload.href = url;
-        directDownload.hidden = false;
-      }
+    setMessage(error.name === "AbortError" ? "Transfer cancelled; partial files were removed." : error.message, "error");
+    if (error.cause instanceof TypeError || /CORS|Range|cross-origin/i.test(error.message)) {
+      directDownload.href = url;
+      directDownload.hidden = false;
     }
-    await refreshStorage();
-  } finally {
-    transferController = null;
-  }
+  } finally { transferController = null; }
 });
 
-byId("image-file").addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
+async function handleFile(file) {
   if (!file) return;
-  setMessage("");
+  if (machines.length >= MAX_VMS) return setMessage(`Delete a VM before adding more than ${MAX_VMS}.`, "error");
   try { await loadFile(file); }
   catch (error) {
     resetProgress();
-    setMessage(error.name === "AbortError" ? "Transfer cancelled. Partial files were removed." : error.message, "error");
-    await refreshStorage();
-  } finally { transferController = null; event.target.value = ""; }
-});
+    setMessage(error.name === "AbortError" ? "Transfer cancelled; partial files were removed." : error.message, "error");
+  } finally { transferController = null; }
+}
 
+byId("image-file").addEventListener("change", async (event) => {
+  await handleFile(event.target.files?.[0]);
+  event.target.value = "";
+});
 byId("drop-zone").addEventListener("dragover", (event) => {
   event.preventDefault();
   byId("drop-zone").classList.add("dragging");
@@ -309,40 +442,25 @@ byId("drop-zone").addEventListener("dragleave", () => byId("drop-zone").classLis
 byId("drop-zone").addEventListener("drop", async (event) => {
   event.preventDefault();
   byId("drop-zone").classList.remove("dragging");
-  const file = event.dataTransfer.files?.[0];
-  if (!file) return;
-  setMessage("");
-  try { await loadFile(file); }
-  catch (error) {
-    resetProgress();
-    setMessage(error.name === "AbortError" ? "Transfer cancelled. Partial files were removed." : error.message, "error");
-    await refreshStorage();
-  } finally { transferController = null; }
+  await handleFile(event.dataTransfer.files?.[0]);
 });
-
 byId("cancel-load").addEventListener("click", () => transferController?.abort());
-byId("ram-selector").addEventListener("change", () => {
-  const value = Number(ramSelector.value);
-  if (value > systemMemory) {
-    ramSelector.value = String(systemMemory);
-    setMessage(`Guest RAM is limited to ${systemMemory} MB on this device.`, "error");
-  }
+
+byId("create-vm-button").addEventListener("click", async () => {
+  byId("create-vm-button").disabled = true;
+  try { await createMachine(); }
+  catch (error) { setMessage(error.message, "error"); }
+  finally { byId("create-vm-button").disabled = false; }
 });
-byId("launch-button").addEventListener("click", launch);
-byId("reset-button").addEventListener("click", async () => {
-  try {
-    if (activeVM?.reset) {
-      await activeVM.reset();
-      byId("display-status").textContent = "Machine reset";
-      return;
-    }
-    if (activeVM?.stop) await activeVM.stop();
-    if (activeDiskSession) await activeDiskSession.close();
-    activeDiskSession = null;
-    activeVM = null;
-    byId("screen-placeholder").hidden = false;
-    byId("display-status").textContent = "Machine reset";
-  } catch (error) { byId("display-status").textContent = `Reset failed: ${error.message}`; }
+byId("cancel-setup").addEventListener("click", showManager);
+byId("new-vm-button").addEventListener("click", () => showSetup(true));
+byId("start-vm-button").addEventListener("click", startMachine);
+byId("stop-vm-button").addEventListener("click", stopMachine);
+byId("reset-vm-button").addEventListener("click", async () => {
+  const id = selectedId;
+  await stopMachine();
+  selectedId = id;
+  await startMachine();
 });
 byId("renderer-selector").addEventListener("change", async (event) => {
   rendererMode = event.target.value;
@@ -354,61 +472,69 @@ byId("fullscreen-button").addEventListener("click", async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await byId("screen-frame").requestFullscreen();
-  } catch (error) { byId("display-status").textContent = `Fullscreen unavailable: ${error.message}`; }
+  } catch (error) { byId("display-status").textContent = error.message; }
 });
 
-byId("export-button").addEventListener("click", async () => {
-  const diskName = activeDisk || `disk-${selected.id}.img`;
-  try { await exportFile(diskName); }
-  catch (error) {
-    if (error.name !== "AbortError") byId("storage-message").textContent = error.message;
-  }
-});
-byId("delete-iso-button").addEventListener("click", async () => {
-  const image = activeImage || lastStorageFiles.find((file) => /\.(iso|img)$/i.test(file.name))?.name;
-  if (!image) { byId("storage-message").textContent = "No cached ISO or IMG image is selected."; return; }
-  if (!confirm(`Delete cached image “${image}”?`)) return;
+byId("delete-vm-button").addEventListener("click", async () => {
+  const vm = machines.find((item) => item.id === selectedId);
+  if (!vm || !confirm(`Delete “${vm.name}” and its virtual disk? The cached ISO/IMG will remain.`)) return;
   try {
-    await removeFile(image);
-    if (activeImage === image) activeImage = "";
-    setMessage(`${image} removed from OPFS.`, "success");
+    if (activeVM?.id === vm.id) await stopMachine();
+    await deleteVM(vm.id);
+    machines = await listVMs();
+    selectedId = machines[0]?.id || "";
+    if (machines.length) showManager();
+    else showSetup(false);
     await refreshStorage();
   } catch (error) { byId("storage-message").textContent = error.message; }
 });
-byId("wipe-disk-button").addEventListener("click", async () => {
-  const diskName = `disk-${selected.id}.img`;
-  if (!confirm(`Permanently wipe ${diskName} for ${selected.name}?`)) return;
+byId("export-button").addEventListener("click", async () => {
+  const vm = machines.find((item) => item.id === selectedId);
+  if (!vm) return;
   try {
-    await activeVM?.stop?.();
-    if (activeDiskSession) await activeDiskSession.close();
-    activeDiskSession = null;
-    activeVM = null;
-    await removeFile(diskName);
-    setMessage(`${diskName} wiped.`, "success");
+    if (activeVM?.id === vm.id) {
+      byId("storage-message").textContent = "Stop the VM before exporting its disk.";
+      return;
+    }
+    await exportFile(vm.disk);
+  } catch (error) {
+    if (error.name !== "AbortError") byId("storage-message").textContent = error.message;
+  }
+});
+byId("delete-image-button").addEventListener("click", async () => {
+  const vm = machines.find((item) => item.id === selectedId);
+  if (!vm) return;
+  const references = machines.filter((item) => item.image === vm.image);
+  if (references.length) {
+    byId("storage-message").textContent = `This image is used by ${references.map((item) => item.name).join(", ")}. Delete those VM records first.`;
+    return;
+  }
+  if (!confirm(`Delete cached image “${vm.image}”?`)) return;
+  try {
+    await removeFile(vm.image);
     await refreshStorage();
   } catch (error) { byId("storage-message").textContent = error.message; }
 });
 byId("clear-opfs-button").addEventListener("click", async () => {
-  if (!confirm("Permanently delete every cached image and virtual disk in this site's OPFS storage?")) return;
+  if (!confirm("Permanently delete every cached image, VM record, and disk in this site's OPFS?")) return;
   try {
-    await activeVM?.stop?.();
-    if (activeDiskSession) await activeDiskSession.close();
-    activeDiskSession = null;
-    activeVM = null;
+    await stopMachine();
     await clearStorage();
-    activeImage = "";
-    setMessage("All site OPFS files were deleted.", "success");
+    machines = [];
+    selectedId = "";
+    showSetup(false);
     await refreshStorage();
   } catch (error) { byId("storage-message").textContent = error.message; }
+});
+byId("terminal-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = byId("terminal-input");
+  if (input.value) qemuProcess?.sendInput?.(`${input.value}\n`);
+  input.value = "";
 });
 
 window.addEventListener("beforeunload", () => {
   transferController?.abort();
-  activeVM?.stop?.();
-  activeDiskSession?.close?.();
+  qemuProcess?.stop?.();
+  activeNetworkStop?.();
 });
-window.QemuWasmRenderer = {
-  present(frame) { renderer?.present(frame); },
-  async setMode(mode) { rendererMode = mode; return renderer.init(mode); },
-  setNearest(nearest) { renderer?.setNearest(nearest); }
-};
