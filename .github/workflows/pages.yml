@@ -52,7 +52,7 @@ jobs:
             qemu-src/Dockerfile
           docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
       - name: Start QEMU build container
-        run: docker run --rm -d --name build-qemu-wasm -v "$GITHUB_WORKSPACE/qemu-src:/qemu:ro" buildqemu
+        run: docker run --rm -d --name build-qemu-wasm -v "$GITHUB_WORKSPACE/qemu-src:/qemu" buildqemu
       - name: Configure and compile QEMU-WASM x86_64
         run: |
           docker exec build-qemu-wasm emconfigure /qemu/configure \
