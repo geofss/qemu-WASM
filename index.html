@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10141d">
+    <title>QEMU-WASM Studio</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="QEMU-WASM Studio home">
+        <span class="brand-mark">Q</span>
+        <span>QEMU<span class="brand-light">-WASM</span><small>Browser virtual machines</small></span>
+      </a>
+      <div class="badges" aria-label="Browser capability status">
+        <span class="badge" id="isolation-badge">Checking isolation…</span>
+        <span class="badge" id="renderer-badge">Renderer: initializing</span>
+        <span class="badge" id="storage-badge">OPFS: checking</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">LOCAL-FIRST EMULATION</p>
+          <h1>Your systems, in the browser.</h1>
+          <p class="muted">QEMU-WASM presets, streamed image storage, and a hardware-accelerated display. Disk images stay in this browser profile.</p>
+        </div>
+        <div class="hero-chip"><span class="pulse"></span> QEMU-WASM only <span class="divider">/</span> no v86</div>
+      </section>
+
+      <section class="layout">
+        <div class="primary-column">
+          <section class="panel launcher-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">MACHINE LIBRARY</p><h2>Choose a system</h2></div>
+              <label class="ram-picker">Guest RAM
+                <select id="ram-selector" aria-label="Guest RAM"></select>
+              </label>
+            </div>
+            <div id="preset-groups" class="preset-groups"></div>
+            <div class="launch-row">
+              <div id="selected-description" class="muted">Select a preset to configure its machine.</div>
+              <div class="button-row">
+                <button class="button secondary" id="reset-button" type="button">Reset</button>
+                <button class="button primary" id="launch-button" type="button">Launch selected</button>
+              </div>
+            </div>
+            <p class="runtime-note" id="runtime-note"></p>
+          </section>
+
+          <section class="panel display-panel">
+            <div class="section-heading display-heading">
+              <div><p class="eyebrow">VIRTUAL DISPLAY</p><h2>Machine console</h2></div>
+              <div class="button-row display-controls">
+                <label class="select-label">Renderer
+                  <select id="renderer-selector">
+                    <option value="auto">Automatic</option>
+                    <option value="webgpu">WebGPU</option>
+                    <option value="webgl2">WebGL2</option>
+                    <option value="2d">Canvas 2D</option>
+                  </select>
+                </label>
+                <label class="toggle"><input id="nearest-toggle" type="checkbox" checked><span>Retro pixels</span></label>
+                <button id="fullscreen-button" class="icon-button" type="button" aria-label="Toggle fullscreen">⛶</button>
+              </div>
+            </div>
+            <div class="screen-frame" id="screen-frame">
+              <canvas id="vm-screen" width="800" height="600" aria-label="QEMU virtual machine display"></canvas>
+              <div class="screen-placeholder" id="screen-placeholder">
+                <div class="monitor-icon">▣</div>
+                <strong>Display ready</strong>
+                <span>Launch a configured QEMU-WASM runtime to see its framebuffer.</span>
+              </div>
+            </div>
+            <div class="display-footer">
+              <span id="display-status">Waiting for QEMU-WASM runtime</span>
+              <span>Aspect-fit scaling <span class="divider">·</span> centered output</span>
+            </div>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="panel loader-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">CUSTOM IMAGE LOADER</p><h2>Bring an image</h2></div>
+              <span class="icon-tag">ISO / IMG / ZIP</span>
+            </div>
+            <form id="url-form" class="url-form">
+              <label for="image-url">Direct image URL</label>
+              <div class="input-action">
+                <input id="image-url" type="url" placeholder="https://example.com/system.iso" autocomplete="url">
+                <button class="button primary compact" type="submit">Load</button>
+              </div>
+            </form>
+            <label class="drop-zone" id="drop-zone" for="image-file">
+              <input id="image-file" type="file" accept=".iso,.img,.zip,application/zip,application/x-iso9660-image">
+              <span class="upload-icon">↑</span>
+              <strong>Drop a file here or <u>browse</u></strong>
+              <small>ISO, IMG, or Zip64 archive · streamed to local storage</small>
+            </label>
+            <div class="progress-wrap" id="progress-wrap" hidden>
+              <div class="progress-meta"><span id="progress-label">Preparing…</span><span id="progress-value">0%</span></div>
+              <progress id="load-progress" max="1" value="0"></progress>
+              <div class="progress-bottom"><span id="progress-details"></span><button class="text-button" id="cancel-load" type="button">Cancel</button></div>
+            </div>
+            <p class="loader-message" id="loader-message" role="status" aria-live="polite"></p>
+            <a class="direct-link" id="direct-download" hidden>Open direct download link</a>
+            <p class="microcopy">Large images are written in small chunks. Keep this tab open while a transfer is active.</p>
+          </section>
+
+          <section class="panel storage-panel">
+            <div class="section-heading">
+              <div><p class="eyebrow">PERSISTENT STORAGE</p><h2>Local files</h2></div>
+              <span class="storage-icon">▤</span>
+            </div>
+            <div class="quota-line"><span>OPFS usage</span><strong id="quota-label">Checking…</strong></div>
+            <progress id="quota-progress" max="1" value="0"></progress>
+            <p id="storage-message" class="storage-message">Images and virtual disks are stored on this device.</p>
+            <div class="storage-actions">
+              <button id="export-button" class="button secondary small" type="button">Export disk</button>
+              <button id="delete-iso-button" class="button secondary small" type="button">Delete cached ISO</button>
+              <button id="wipe-disk-button" class="button danger small" type="button">Wipe OS disk</button>
+              <button id="clear-opfs-button" class="button danger-quiet small" type="button">Clear OPFS</button>
+            </div>
+            <div id="cached-files" class="cached-files" aria-live="polite"></div>
+          </section>
+        </aside>
+      </section>
+      <footer><span>QEMU-WASM Studio</span><span>Images are provided by you; this site does not distribute operating systems.</span></footer>
+    </main>
+    <script src="./coi-serviceworker.js"></script>
+  </body>
+</html>
