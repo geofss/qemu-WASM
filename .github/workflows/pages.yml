@@ -56,6 +56,7 @@ jobs:
             -e "s/cpu_family = 'wasm32'/cpu_family = 'wasm64'/g" \
             -e "s/cpu = 'wasm32'/cpu = 'wasm64'/g" \
             -e 's#emconfigure ./configure --prefix=/build/target/#emconfigure ./configure --host=$CHOST --prefix=/build/target/#' \
+            -e 's#emconfigure ./configure --host=$CHOST --prefix=/build/target/#& --enable-static --disable-shared#' \
             qemu-src/Dockerfile
           docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
       - name: Start QEMU build container
