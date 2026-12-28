@@ -46,12 +46,13 @@ jobs:
       - name: Build Emscripten toolchain image
         run: |
           git -C qemu-src apply "$GITHUB_WORKSPACE/network/qemu-memory64.patch"
-          # Keep the autotools triplet for this pinned libffi; MEMORY64 is selected in CFLAGS.
+          # Keep the autotools triplet for this pinned libffi; MEMORY64 is selected in compiler and linker flags.
           sed -i \
             -e 's#https://zlib.net/zlib-#https://github.com/madler/zlib/archive/refs/tags/v#' \
             -e 's#ZLIB_VERSION.tar.xz#ZLIB_VERSION.tar.gz#' \
             -e 's#tar xJC /zlib#tar xzC /zlib#' \
             -e 's/-sWASM_BIGINT /-sWASM_BIGINT -sMEMORY64=1 /g' \
+            -e 's#ENV LDFLAGS=.*#ENV LDFLAGS="-L$TARGET/lib -O2 -sMEMORY64=1"#' \
             -e "s/cpu_family = 'wasm32'/cpu_family = 'wasm64'/g" \
             -e "s/cpu = 'wasm32'/cpu = 'wasm64'/g" \
             -e 's#emconfigure ./configure --prefix=/build/target/#emconfigure ./configure --host=$CHOST --prefix=/build/target/#' \
@@ -66,7 +67,7 @@ jobs:
             --without-default-features --enable-system --with-coroutine=fiber --enable-virtfs \
             --extra-cflags='-O3 -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sINITIAL_MEMORY=2300MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=17179869184 -sMEMORY64=1 -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js' \
             --extra-cxxflags='-O3 -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT -D_GNU_SOURCE -sASYNCIFY=1 -pthread -sFORCE_FILESYSTEM -sALLOW_TABLE_GROWTH -sINITIAL_MEMORY=2300MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=17179869184 -sMEMORY64=1 -sWASM_BIGINT -sMALLOC=mimalloc --js-library=/build/node_modules/xterm-pty/emscripten-pty.js -sEXPORT_ES6=1 -sASYNCIFY_IMPORTS=ffi_call_js' \
-            --extra-ldflags='-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS'
+            --extra-ldflags='-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS -sMEMORY64=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=17179869184'
           docker exec build-qemu-wasm emmake make -j 4 qemu-system-x86_64
       - name: Build c2w-net browser bridge and WASI proxy
         run: |
