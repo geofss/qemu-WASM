@@ -9,3 +9,19 @@ diff --git a/configure b/configure
 +  wasm64)
 +    ;;
  esac
+diff --git a/fsdev/meson.build b/fsdev/meson.build
+--- a/fsdev/meson.build
++++ b/fsdev/meson.build
+@@ -11,3 +11,3 @@
+-if cpu == 'wasm32'
++if cpu == 'wasm32' or cpu == 'wasm64'
+   system_ss.add_all(fsdev_ss)
+ endif
+diff --git a/hw/9pfs/meson.build b/hw/9pfs/meson.build
+--- a/hw/9pfs/meson.build
++++ b/hw/9pfs/meson.build
+@@ -19,3 +19,3 @@
+-if cpu == 'wasm32'
++if cpu == 'wasm32' or cpu == 'wasm64'
+   fs_ss.add(files('9p-util-stub.c'))
+ endif
