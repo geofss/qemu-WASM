@@ -54,6 +54,7 @@ jobs:
             -e 's/wasm32-unknown-linux/wasm64-unknown-linux/g' \
             -e "s/cpu_family = 'wasm32'/cpu_family = 'wasm64'/g" \
             -e "s/cpu = 'wasm32'/cpu = 'wasm64'/g" \
+            -e 's#emconfigure ./configure --prefix=/build/target/#emconfigure ./configure --host=$CHOST --prefix=/build/target/#' \
             qemu-src/Dockerfile
           docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
       - name: Start QEMU build container
