@@ -58,6 +58,7 @@ jobs:
             -e 's#emconfigure ./configure --prefix=/build/target/#emconfigure ./configure --host=$CHOST --prefix=/build/target/#' \
             -e 's#emconfigure ./configure --host=$CHOST --prefix=/build/target/#& --enable-static --disable-shared#' \
             -e "s#RUN emmake make install SUBDIRS='include'#RUN emmake make -C include install#" \
+            -e 's#RUN rm /build/target/lib/libpixman-1.so#RUN rm -f /build/target/lib/libpixman-1.so#' \
             qemu-src/Dockerfile
           docker build -t buildqemu -f qemu-src/Dockerfile qemu-src
       - name: Start QEMU build container
