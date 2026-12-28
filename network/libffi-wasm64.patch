@@ -1,0 +1,10 @@
+diff --git a/src/wasm/ffi.c b/src/wasm/ffi.c
+--- a/src/wasm/ffi.c
++++ b/src/wasm/ffi.c
+@@ -43,5 +43,5 @@
+ #define EM_JS_MACROS(ret, name, args, body...) EM_JS(ret, name, args, body)
+ 
+-EM_JS_DEPS(libffi, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$wasmTable,$stackSave,$stackAlloc,$stackRestore");
++EM_JS_DEPS(libffi, "$getWasmTableEntry,$setWasmTableEntry,$getEmptyTableSlot,$wasmTable");
+ 
+ #define DEREF_U8(addr, offset) HEAPU8[addr + offset]

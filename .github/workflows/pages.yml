@@ -46,12 +46,15 @@ jobs:
       - name: Build Emscripten toolchain image
         run: |
           git -C qemu-src apply "$GITHUB_WORKSPACE/network/qemu-memory64.patch"
-          # Pin libffi's wasm64 ABI implementation for the memory64 toolchain.
+          cp "$GITHUB_WORKSPACE/network/libffi-wasm64.patch" qemu-src/
+          # Pin libffi's wasm64 ABI and Emscripten 3.1.50 stack helper compatibility.
           sed -i \
             -e 's#https://zlib.net/zlib-#https://github.com/madler/zlib/archive/refs/tags/v#' \
             -e 's#ZLIB_VERSION.tar.xz#ZLIB_VERSION.tar.gz#' \
             -e 's#tar xJC /zlib#tar xzC /zlib#' \
             -e 's/ARG FFI_VERSION=adbcf2b247696dde2667ab552cb93e0c79455c84/ARG FFI_VERSION=0051b11c99779f8aa9ea912919c8421dea3e7a24/' \
+            -e '/^FROM build-base AS libffi-emscripten-dev$/a COPY libffi-wasm64.patch /libffi-wasm64.patch' \
+            -e 's#RUN git checkout \$FFI_VERSION#RUN git checkout $FFI_VERSION \&\& git apply /libffi-wasm64.patch#' \
             -e 's/-sWASM_BIGINT /-sWASM_BIGINT -sMEMORY64=1 /g' \
             -e 's#ENV LDFLAGS=.*#ENV LDFLAGS="-L$TARGET/lib -O2 -sMEMORY64=1 -sLEGACY_RUNTIME=1"#' \
             -e 's/ENV CHOST="wasm32-unknown-linux"/ENV CHOST="wasm64-unknown-linux"/' \
