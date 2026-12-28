@@ -4,7 +4,7 @@ Static, QEMU-WASM-only browser launcher for GitHub Pages. It includes presets fo
 
 ## Deploy
 
-The workflow in `.github/workflows/pages.yml` publishes the repository root to GitHub Pages on pushes to `main`. In the repository's **Settings → Pages**, select **GitHub Actions** as the build and deployment source.
+The workflow in `.github/workflows/pages.yml` enables GitHub Pages and publishes the repository root on pushes to `main`.
 
 Serve the site over HTTPS (GitHub Pages does this automatically). `coi-serviceworker.js` adds COOP/COEP response headers through a service worker so `crossOriginIsolated` and `SharedArrayBuffer` can be enabled on static hosting. The worker prefers COEP `credentialless`, using `require-corp` when the browser lacks credentialless support.
 
