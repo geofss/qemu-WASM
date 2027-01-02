@@ -12,7 +12,9 @@ The first QEMU build can take several minutes. Its artifacts are included in the
 
 ## VM storage and image loading
 
-The first screen accepts a local ISO/IMG/ZIP or a direct HTTP(S) URL. Image transfers and Zip64 extraction stream into OPFS in chunks, check available quota, and remove partial outputs on cancellation or failure. Remote downloads require CORS; remote ZIPs additionally require range support. If the origin blocks access, use the direct link to download locally, then choose the file.
+The main launcher accepts local ISO/IMG/ZIP files. The separate `url-importer.html` page is for direct HTTP(S) image URLs and has its own 25-VM registry; the main launcher retains its 10-VM limit. Both pages use the same origin-specific OPFS image cache and persistent disks. The URL importer streams images and Zip64 extraction into OPFS in chunks, checks available quota, and removes partial outputs on cancellation or failure. Remote downloads require the file host to allow browser CORS; remote ZIPs additionally require range support. A URL must point directly to the image, not a landing page. If the origin blocks access, use its direct link to download locally, then choose the file in the main launcher.
+
+The URL importer is a public page on GitHub Pages, not an access-controlled/private website. VM records and disk contents remain in the current browser profile's OPFS.
 
 VM metadata and each VM's sparse 64 or 128 GiB virtual disk are stored in OPFS. The disk grows as the guest writes data; browser quota still limits actual storage, so these are virtual capacities, not reserved space. Existing 32 GiB VM disks remain at their original size. VM deletion removes its disk but retains cached images. The manager offers disk export, cached-image removal, and OPFS clearing.
 

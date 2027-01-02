@@ -26,9 +26,9 @@
     <main>
       <section id="setup-screen" class="setup-screen">
         <div class="setup-intro">
-          <p class="eyebrow">YOUR BROWSER. YOUR MACHINES.</p>
-          <h1>Create a virtual machine</h1>
-          <p class="muted">Start with an ISO or disk image. Your image, VM settings, and disk are kept in this browser’s persistent OPFS storage so you can return to the same machine later. Guest networking uses the browser-side c2w-net HTTP(S) proxy; guest proxy configuration and certificate trust may be required, and browser CORS rules still apply.</p>
+          <p class="eyebrow" id="setup-eyebrow">YOUR BROWSER. YOUR MACHINES.</p>
+          <h1 id="setup-title">Create a virtual machine</h1>
+          <p class="muted" id="setup-description">Start with an ISO or disk image. Your image, VM settings, and disk are kept in this browser’s persistent OPFS storage so you can return to the same machine later.</p>
         </div>
         <div class="setup-columns">
           <section class="panel setup-panel">
@@ -40,14 +40,8 @@
             <select id="cached-image" class="wide-select">
               <option value="">No cached image selected</option>
             </select>
-            <div class="or-divider"><span>or add an image</span></div>
-            <form id="url-form" class="url-form">
-              <label for="image-url">Load from a direct web URL</label>
-              <div class="input-action">
-                <input id="image-url" type="url" placeholder="https://example.com/system.iso" autocomplete="url">
-                <button class="button primary compact" type="submit">Load URL</button>
-              </div>
-            </form>
+            <div id="url-import-slot"></div>
+            <div class="or-divider"><span>or choose a local image</span></div>
             <label class="drop-zone" id="drop-zone" for="image-file">
               <input id="image-file" type="file" accept=".iso,.img,.zip,application/zip,application/x-iso9660-image">
               <span class="upload-icon">↑</span>
@@ -55,6 +49,7 @@
               <small>or browse a local directory</small>
               <small class="fine-print">Zip64 archives are streamed; extracted images are saved directly to OPFS.</small>
             </label>
+            <a class="button secondary url-importer-link" href="./url-importer.html">Open public URL importer · up to 25 VMs</a>
             <div class="progress-wrap" id="progress-wrap" hidden>
               <div class="progress-meta"><span id="progress-label">Preparing…</span><span id="progress-value">0%</span></div>
               <progress id="load-progress" max="1" value="0"></progress>

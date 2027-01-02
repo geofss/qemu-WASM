@@ -7,6 +7,9 @@ export const LEGACY_DISK_SIZE = 32 * 1024 ** 3;
 export const DEFAULT_DISK_SIZE = 64 * 1024 ** 3;
 export const DISK_SIZES = [DEFAULT_DISK_SIZE, 128 * 1024 ** 3];
 export const RAM_SIZES = [256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 10240, 12288];
+export const DEFAULT_VM_PROFILE = Object.freeze({ manifest: VM_MANIFEST, max: MAX_VMS });
+export const URL_IMPORTER_VM_PROFILE = Object.freeze({ manifest: "qemu-url-vms.json", max: 25 });
+const VM_PROFILES = new Set([DEFAULT_VM_PROFILE, URL_IMPORTER_VM_PROFILE]);
 let zipModule;
 let vmMutation = Promise.resolve();
 
@@ -105,11 +108,17 @@ function report(options, detail) {
   options.onProgress?.(detail);
 }
 
-export async function listVMs() {
+function requireVMProfile(profile) {
+  if (!VM_PROFILES.has(profile)) throw new StorageError("The VM storage profile is invalid.");
+  return profile;
+}
+
+export async function listVMs(profile = DEFAULT_VM_PROFILE) {
+  requireVMProfile(profile);
   const root = await rootDirectory();
   let handle;
   try {
-    handle = await root.getFileHandle(VM_MANIFEST);
+    handle = await root.getFileHandle(profile.manifest);
   } catch (error) {
     if (error.name === "NotFoundError") return [];
     throw error;
@@ -117,7 +126,7 @@ export async function listVMs() {
   const file = await handle.getFile();
   if (file.size > 1024 * 1024) throw new StorageError("The VM registry is unexpectedly large and cannot be safely read.");
   const value = JSON.parse(await file.text());
-  if (!Array.isArray(value) || value.length > MAX_VMS || value.some((vm) =>
+  if (!Array.isArray(value) || value.length > profile.max || value.some((vm) =>
     typeof vm.id !== "string" || !/^[a-f0-9-]{36}$/i.test(vm.id) ||
     typeof vm.name !== "string" || !vm.name.trim() || vm.name.length > 60 ||
     typeof vm.image !== "string" || safeName(vm.image) !== vm.image || !IMAGE_EXTENSION.test(vm.image) ||
@@ -130,12 +139,13 @@ export async function listVMs() {
   return value.map((vm) => ({ ...vm, diskSize: vm.diskSize ?? LEGACY_DISK_SIZE }));
 }
 
-async function saveVMs(vms) {
+async function saveVMs(vms, profile = DEFAULT_VM_PROFILE) {
+  requireVMProfile(profile);
   const root = await rootDirectory();
   const payload = JSON.stringify(vms);
   await checkCapacity(new TextEncoder().encode(payload).byteLength, VM_MANIFEST);
   await requestPersistence();
-  const handle = await root.getFileHandle(VM_MANIFEST, { create: true });
+  const handle = await root.getFileHandle(profile.manifest, { create: true });
   let writable;
   try {
     writable = await handle.createWritable({ keepExistingData: false });
@@ -156,7 +166,8 @@ function serializeVMMutation(operation) {
   return result;
 }
 
-export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK_SIZE }) {
+export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK_SIZE, profile = DEFAULT_VM_PROFILE }) {
+  requireVMProfile(profile);
   return serializeVMMutation(async () => {
     const cleanName = String(name || "").trim().slice(0, 60);
     if (!cleanName) throw new StorageError("Enter a name for this VM.");
@@ -166,8 +177,8 @@ export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK
     const root = await rootDirectory();
     const imageName = safeName(image);
     await root.getFileHandle(imageName);
-    const vms = await listVMs();
-    if (vms.length >= MAX_VMS) throw new StorageError(`You can create at most ${MAX_VMS} VMs.`);
+    const vms = await listVMs(profile);
+    if (vms.length >= profile.max) throw new StorageError(`You can create at most ${profile.max} VMs.`);
     const id = crypto.randomUUID();
     const vm = {
       id,
@@ -182,7 +193,7 @@ export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK
     const disk = await openDisk(id);
     await disk.close();
     try {
-      await saveVMs([...vms, vm]);
+      await saveVMs([...vms, vm], profile);
     } catch (error) {
       try { await removeFile(vm.disk); } catch (cleanupError) {
         console.warn("Could not remove the new VM disk after registry failure:", cleanupError);
@@ -193,12 +204,13 @@ export async function createVM({ name, image, ram = 512, diskSize = DEFAULT_DISK
   });
 }
 
-export async function deleteVM(id) {
+export async function deleteVM(id, profile = DEFAULT_VM_PROFILE) {
+  requireVMProfile(profile);
   return serializeVMMutation(async () => {
-    const vms = await listVMs();
+    const vms = await listVMs(profile);
     const target = vms.find((vm) => vm.id === id);
     if (!target) throw new StorageError("That VM no longer exists.");
-    await saveVMs(vms.filter((vm) => vm.id !== id));
+    await saveVMs(vms.filter((vm) => vm.id !== id), profile);
     try {
       await removeFile(target.disk);
     } catch (error) {

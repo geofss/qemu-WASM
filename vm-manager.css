@@ -9,7 +9,10 @@
 .text-input:focus, .wide-select:focus { border-color: #679be9; box-shadow: 0 0 0 2px #5290ed2c; }
 .or-divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 0; color: #76849a; font-size: 9px; }
 .or-divider::before, .or-divider::after { height: 1px; flex: 1; background: #293444; content: ""; }
-.setup-panel .url-form { margin-top: 14px; }
+.setup-panel .url-form { margin: 14px 0 17px; }
+.url-importer-link { display: inline-flex; align-items: center; justify-content: center; margin-top: 12px; text-decoration: none; }
+.url-importer-link:focus-visible { outline: 2px solid #679be9; outline-offset: 3px; }
+.url-importer-mode #drop-zone, .url-importer-mode .setup-panel > .or-divider, .url-importer-mode .url-importer-link { display: none !important; }
 .setup-panel .drop-zone { min-height: 142px; }
 .fine-print { max-width: 350px; line-height: 1.4; }
 .vm-count, .count-pill { border: 1px solid #354969; border-radius: 18px; padding: 6px 9px; color: #aac6ef; background: #19273a; font-size: 10px; white-space: nowrap; }

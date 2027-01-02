@@ -1,11 +1,14 @@
 import {
-  DEFAULT_DISK_SIZE, DISK_SIZES, MAX_VMS, RAM_SIZES, StorageError, clearStorage, createVM,
-  deleteVM, downloadImage, estimateStorage, exportFile, formatBytes, listFiles, listVMs,
-  persistenceStatus, removeFile, saveLocalFile
+  DEFAULT_DISK_SIZE, DEFAULT_VM_PROFILE, DISK_SIZES, RAM_SIZES, StorageError, URL_IMPORTER_VM_PROFILE,
+  clearStorage, createVM, deleteVM, downloadImage, estimateStorage, exportFile, formatBytes, listFiles,
+  listVMs, persistenceStatus, removeFile, saveLocalFile
 } from "./storage.js";
 import { FrameRenderer } from "./renderer.js";
 
 const byId = (id) => document.getElementById(id);
+const urlImporterMode = new URLSearchParams(location.search).get("urlImporter") === "1";
+const vmProfile = urlImporterMode ? URL_IMPORTER_VM_PROFILE : DEFAULT_VM_PROFILE;
+const MAX_VMS = vmProfile.max;
 const loaderMessage = byId("loader-message");
 const progressWrap = byId("progress-wrap");
 const directDownload = byId("direct-download");
@@ -25,6 +28,23 @@ let renderer;
 let rendererMode = "auto";
 let progressBytes = 0;
 let progressAt = performance.now();
+
+if (urlImporterMode) {
+  document.documentElement.classList.add("url-importer-mode");
+  document.title = "QEMU-WASM URL Importer";
+  byId("setup-title").textContent = "Create a VM from an image URL";
+  byId("setup-eyebrow").textContent = "URL IMAGE IMPORTER";
+  byId("setup-description").textContent = "This is a public GitHub Pages page; VM data stays in this browser profile. Paste a direct ISO, IMG, or ZIP URL from a host that allows cross-origin requests (CORS). If the host blocks CORS, download the file locally and use the main launcher.";
+  byId("setup-vm-count").textContent = `0 / ${MAX_VMS} VMs`;
+  byId("url-import-slot").innerHTML = `
+    <form id="url-form" class="url-form">
+      <label for="image-url">Direct ISO / IMG / ZIP URL</label>
+      <div class="input-action">
+        <input id="image-url" type="url" placeholder="https://example.com/system.iso" autocomplete="url" required>
+        <button class="button primary compact" type="submit">Load URL</button>
+      </div>
+    </form>`;
+}
 
 const ramSelector = byId("ram-selector");
 const diskSizeSelector = byId("disk-size-selector");
@@ -262,9 +282,10 @@ async function createMachine() {
     name: byId("vm-name").value,
     image,
     ram,
-    diskSize: Number(diskSizeSelector.value)
+    diskSize: Number(diskSizeSelector.value),
+    profile: vmProfile
   });
-  machines = await listVMs();
+  machines = await listVMs(vmProfile);
   selectedId = vm.id;
   showManager();
   await refreshStorage();
@@ -436,7 +457,7 @@ async function initRenderer() {
 }
 
 async function refreshMachines() {
-  machines = await listVMs();
+  machines = await listVMs(vmProfile);
   selectedId = machines.some((vm) => vm.id === selectedId) ? selectedId : machines[0]?.id || "";
   if (machines.length) showManager();
   else showSetup(false);
@@ -466,7 +487,7 @@ diskSizeSelector.addEventListener("change", (event) => {
   byId("disk-size-label").textContent = `Persistent ${gib} GiB virtual disk`;
   byId("disk-size-description").textContent = `Sparse virtual capacity; actual OPFS usage grows with guest writes and is limited by this browser's storage quota.`;
 });
-byId("url-form").addEventListener("submit", async (event) => {
+byId("url-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (machines.length >= MAX_VMS) return setMessage(`Delete a VM before adding more than ${MAX_VMS}.`, "error");
   const url = byId("image-url").value.trim();
@@ -543,8 +564,8 @@ byId("delete-vm-button").addEventListener("click", async () => {
   if (!vm || !confirm(`Delete “${vm.name}” and its virtual disk? The cached ISO/IMG will remain.`)) return;
   try {
     if (activeVM?.id === vm.id) await stopMachine();
-    await deleteVM(vm.id);
-    machines = await listVMs();
+    await deleteVM(vm.id, vmProfile);
+    machines = await listVMs(vmProfile);
     selectedId = machines[0]?.id || "";
     if (machines.length) showManager();
     else showSetup(false);

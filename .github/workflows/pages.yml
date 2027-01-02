@@ -96,7 +96,7 @@ jobs:
         run: |
           mkdir -p dist/qemu/bios
           mkdir -p dist/qemu/licenses
-          cp index.html styles.css vm-manager.css app.js storage.js renderer.js \
+          cp index.html url-importer.html styles.css vm-manager.css app.js storage.js renderer.js \
             coi-serviceworker.js disk-worker.js qemu-runtime.js qemu-runtime-worker.js favicon.svg dist/
           docker cp build-qemu-wasm:/build/qemu-system-x86_64 dist/qemu/qemu-system-x86_64.js
           for asset in qemu-system-x86_64.wasm qemu-system-x86_64.worker.js; do
